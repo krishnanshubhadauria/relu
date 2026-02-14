@@ -1,0 +1,57 @@
+
+============================================================
+Nike Philippines Scraper
+URL: https://www.nike.com/ph/w/seasonal-sale-lt4x
+Time: 2026-02-14 13:07:45
+============================================================
+
+Step 1: Opening website...
+
+Step 2: Loading all products...
+Scrolling to load ALL products...
+  Expected total: 2180
+  Products: 120/2180
+  Products: 240/2180
+  Products: 336/2180
+  Products: 432/2180
+  Products: 528/2180
+  Products: 624/2180
+  Products: 720/2180
+  Products: 792/2180
+  Products: 864/2180
+  Products: 936/2180
+  Products: 1008/2180
+  Products: 1080/2180
+  Products: 1152/2180
+  Products: 1224/2180
+  Products: 1296/2180
+  Products: 1368/2180
+  Products: 1440/2180
+  Products: 1512/2180
+  Products: 1584/2180
+  Products: 1656/2180
+  Products: 1728/2180
+  Products: 1800/2180
+  Products: 1872/2180
+  Products: 1944/2180
+  Products: 2016/2180
+  Products: 2088/2180
+  Final count: 2088
+
+Step 3: Extracting product information...
+Extracting from 2088 cards...
+  Processed 200/2088
+  Processed 400/2088
+  Processed 600/2088
+  Processed 800/2088
+  Processed 1000/2088
+  Processed 1600/2088
+  Processed 1800/2088
+  Processed 2000/2088
+  Extracted 1468 unique products
+
+Step 4: Scraping product details...
+
+Scraping details for 1468 products in batches of 100...
+  (Getting sizes, color shown, ratings, reviews)
+  Batch 1/15: products 1-100
