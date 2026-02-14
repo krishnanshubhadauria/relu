@@ -145,8 +145,17 @@ class NikeScraper:
             pass
         
         for i in range(MAX_SCROLL_ITERATIONS):
+            # Scroll in increments to trigger lazy loading better
+            current_height = await self.page.evaluate('document.body.scrollHeight')
+            
+            # Scroll to different positions
+            for scroll_pos in [0.5, 0.75, 0.9, 1.0]:
+                await self.page.evaluate(f'window.scrollTo(0, {int(current_height * scroll_pos)})')
+                await asyncio.sleep(0.5)
+            
+            # Final scroll to absolute bottom
             await self.page.evaluate('window.scrollTo(0, document.body.scrollHeight)')
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(2)
             
             cards = await self.page.query_selector_all('.product-card')
             current = len(cards)
@@ -157,7 +166,7 @@ class NikeScraper:
             else:
                 no_change += 1
             
-            if current >= expected_total * 0.95 or no_change >= 25:
+            if current >= expected_total * 0.95 or no_change >= 30:
                 break
                 
             previous_count = current
