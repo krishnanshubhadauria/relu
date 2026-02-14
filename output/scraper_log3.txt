@@ -69,3 +69,71 @@ Scraping details for 1468 products in batches of 100...
   Batch 13/15: products 1201-1300
   Batch 14/15: products 1301-1400
   Batch 15/15: products 1401-1468
+
+============================================================
+RESULTS
+============================================================
+Total scraped: 1468
+
+*** Empty tagging: 831 ***
+*** Empty discount: 0 ***
+*** Valid products: 637 ***
+Saved 637 products to /app/output/nike_products.csv
+
+============================================================
+TOP 10 MOST EXPENSIVE PRODUCTS (by Discount Price)
+============================================================
+
+1. Nike Mercurial Superfly 10 Elite
+   Price: ₱11,916
+   URL: https://www.nike.com/ph/t/mercurial-superfly-10-elite-high-top-football-boot-Snwv27/FQ1454-600
+
+2. Nike Tiempo Legend 10 Elite
+   Price: ₱11,066
+   URL: https://www.nike.com/ph/t/tiempo-legend-10-elite-low-top-football-boot-F47h5D/DV4328-003
+
+3. Nike United Mercurial Vapor 16 Elite
+   Price: ₱10,876
+   URL: https://www.nike.com/ph/t/united-mercurial-vapor-16-elite-low-top-football-boot-OOkrwjY1/IB2473-600
+
+4. Nike Pegasus Premium SE
+   Price: ₱9,836
+   URL: https://www.nike.com/ph/t/pegasus-se-road-running-shoes-T5FhIitS/IH0861-500
+
+5. Nike Tiempo Legend 10 Elite
+   Price: ₱9,836
+   URL: https://www.nike.com/ph/t/tiempo-legend-10-elite-low-top-football-boot-F47h5D/DV4328-402
+
+6. Nike Phantom 6 High Elite "EA SPORTS FC"
+   Price: ₱9,677
+   URL: https://www.nike.com/ph/t/phantom-6-high-elite-ea-sports-fc-football-boots-VY1tz3XR/HQ2330-900
+
+7. Nike Alphafly 3 'Eliud Kipchoge'
+   Price: ₱8,302
+   URL: https://www.nike.com/ph/t/alphafly-3-eliud-kipchoge-road-racing-shoes-7b3Rj3b4/HJ7041-600
+
+8. Nike Phantom 6 Low Elite 'Erling Haaland'
+   Price: ₱8,247
+   URL: https://www.nike.com/ph/t/phantom-6-low-elite-erling-haaland-football-boot-AsEfKqYR/HQ2332-800
+
+9. Kobe IX Elite Low EM Protro
+   Price: ₱8,236
+   URL: https://www.nike.com/ph/t/kobe-ix-elite-low-em-protro-basketball-shoes-ADgjePNG/IH1401-400
+
+10. Kobe IX Elite Low EM Protro
+   Price: ₱8,236
+   URL: https://www.nike.com/ph/t/kobe-ix-elite-low-em-protro-basketball-shoes-ADgjePNG/IH1401-100
+
+
+============================================================
+TOP 20 RANKING (Rating & Review Count > 150)
+============================================================
+
+Products with Review Count > 150: 52
+Saved 20 products to /app/output/top_20_rating_review.csv
+
+============================================================
+COMPLETED: 2026-02-14 14:08:48
+Output: /app/output
+============================================================
+
