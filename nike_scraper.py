@@ -111,42 +111,64 @@ class NikeScraper:
         await self.playwright.stop()
         
     async def scroll_to_load_all(self):
-        """Scroll down the page to load all products (lazy loading)"""
+        """Scroll down the page to load all products (lazy loading/pagination)"""
         print("Scrolling to load all products...")
         
-        previous_height = 0
+        previous_product_count = 0
         scroll_attempts = 0
-        max_scroll_attempts = 50  # Safety limit
+        max_scroll_attempts = 100  # Safety limit for very large catalogs
+        no_change_count = 0
         
         while scroll_attempts < max_scroll_attempts:
-            # Scroll to bottom
-            await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            await asyncio.sleep(2)
+            # Scroll to bottom gradually
+            await self.page.evaluate("""
+                window.scrollTo({
+                    top: document.body.scrollHeight,
+                    behavior: 'smooth'
+                });
+            """)
+            await asyncio.sleep(2.5)
             
-            # Get new height
-            current_height = await self.page.evaluate("document.body.scrollHeight")
+            # Check for "Load More" or pagination buttons
+            load_more_selectors = [
+                'button[data-testid="load-more-btn"]',
+                'button:has-text("Load More")',
+                '.load-more-button',
+                '[data-component="load-more"]',
+                'a[aria-label="Next"]',
+                '.pagination-next'
+            ]
             
-            # Check for "Load More" button and click if present
-            try:
-                load_more = await self.page.query_selector('button[data-testid="load-more-btn"], .load-more-btn, button:has-text("Load More")')
-                if load_more:
-                    await load_more.click()
-                    await asyncio.sleep(2)
-            except Exception:
-                pass
+            for selector in load_more_selectors:
+                try:
+                    load_more = await self.page.query_selector(selector)
+                    if load_more:
+                        is_visible = await load_more.is_visible()
+                        if is_visible:
+                            await load_more.click()
+                            print(f"  Clicked load more button")
+                            await asyncio.sleep(3)
+                            break
+                except Exception:
+                    pass
             
-            if current_height == previous_height:
-                # No more content to load
-                scroll_attempts += 1
-                if scroll_attempts >= 3:
+            # Count current products
+            current_products = await self.page.query_selector_all('.product-card, [data-testid="product-card"]')
+            current_count = len(current_products)
+            
+            print(f"  Products loaded: {current_count}")
+            
+            if current_count == previous_product_count:
+                no_change_count += 1
+                if no_change_count >= 5:  # No new products after 5 attempts
                     break
             else:
-                scroll_attempts = 0
+                no_change_count = 0
                 
-            previous_height = current_height
-            print(f"  Loaded height: {current_height}px")
+            previous_product_count = current_count
+            scroll_attempts += 1
             
-        print("Finished loading all products")
+        print(f"Finished loading - Total products visible: {previous_product_count}")
         
     async def get_product_cards(self):
         """Get all product card elements from the page"""
