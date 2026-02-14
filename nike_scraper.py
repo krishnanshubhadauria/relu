@@ -21,9 +21,10 @@ BASE_URL = "https://www.nike.com/ph/w/seasonal-sale-lt4x"
 OUTPUT_DIR = "/app/output"
 MAIN_CSV = os.path.join(OUTPUT_DIR, "nike_products.csv")
 TOP_20_CSV = os.path.join(OUTPUT_DIR, "top_20_rating_review.csv")
-DELAY_MIN = 0.5  # Minimum delay between requests (seconds)
-DELAY_MAX = 1.5  # Maximum delay between requests (seconds)
+DELAY_MIN = 0.3  # Minimum delay between requests (seconds)
+DELAY_MAX = 0.8  # Maximum delay between requests (seconds)
 MAX_SCROLL_ITERATIONS = 500  # Safety limit for scrolling
+BATCH_SIZE = 5  # Number of concurrent detail page requests
 
 # CSV Headers - Updated order to match requirement
 CSV_HEADERS = [
