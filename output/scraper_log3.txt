@@ -61,3 +61,4 @@ Scraping details for 1468 products in batches of 100...
   Batch 5/15: products 401-500
   Batch 6/15: products 501-600
   Batch 7/15: products 601-700
+  Batch 8/15: products 701-800
