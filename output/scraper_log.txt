@@ -30,3 +30,4 @@ Scraping details for 216 products in batches of 50...
   Batch 2: products 51-100
   Batch 3: products 101-150
   Batch 4: products 151-200
+  Batch 5: products 201-216
