@@ -16,7 +16,8 @@ import re
 import os
 
 # Configuration
-BASE_URL = "https://www.nike.com/ph/w"
+# Using seasonal sale page which has 3000+ products
+BASE_URL = "https://www.nike.com/ph/w/seasonal-sale-lt4x"
 OUTPUT_DIR = "/app/output"
 MAIN_CSV = os.path.join(OUTPUT_DIR, "nike_products.csv")
 TOP_20_CSV = os.path.join(OUTPUT_DIR, "top_20_rating_review.csv")
