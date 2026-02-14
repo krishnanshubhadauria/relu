@@ -261,13 +261,16 @@ class NikeScraper:
         
         return products
     
-    async def scrape_product_details_batch(self, products, batch_size=50):
-        """Scrape product details in batches for memory efficiency"""
+    async def scrape_product_details_batch(self, products, batch_size=100):
+        """Scrape product details in batches - faster with less details"""
         print(f"\nScraping details for {len(products)} products in batches of {batch_size}...")
+        print("  (Getting sizes, color shown, ratings, reviews)")
         
         for batch_start in range(0, len(products), batch_size):
             batch = products[batch_start:batch_start + batch_size]
-            print(f"  Batch {batch_start//batch_size + 1}: products {batch_start+1}-{min(batch_start+batch_size, len(products))}")
+            batch_num = batch_start//batch_size + 1
+            total_batches = (len(products) + batch_size - 1) // batch_size
+            print(f"  Batch {batch_num}/{total_batches}: products {batch_start+1}-{min(batch_start+batch_size, len(products))}")
             
             for product in batch:
                 if not product.get('Product_Url'):
@@ -275,15 +278,15 @@ class NikeScraper:
                     
                 try:
                     detail_page = await self.context.new_page()
-                    await detail_page.goto(product['Product_Url'], timeout=30000, wait_until='domcontentloaded')
-                    await asyncio.sleep(0.5)
+                    await detail_page.goto(product['Product_Url'], timeout=20000, wait_until='domcontentloaded')
+                    await asyncio.sleep(0.3)
                     
                     page_text = await detail_page.evaluate('() => document.body.innerText')
                     
-                    # Sizes
+                    # Sizes - quick extraction
                     sizes = []
                     size_els = await detail_page.query_selector_all('input[name="skuAndSize"]:not([disabled])')
-                    for el in size_els[:20]:  # Limit
+                    for el in size_els[:15]:
                         try:
                             id = await el.get_attribute('id')
                             if id:
@@ -313,12 +316,12 @@ class NikeScraper:
                         product['Rating_Score'] = rating_match.group(1)
                     
                     await detail_page.close()
-                    await asyncio.sleep(random.uniform(0.2, 0.4))
                     
                 except Exception as e:
                     pass
                     
             gc.collect()
+            await asyncio.sleep(0.1)  # Small delay between batches
         
         return products
     
