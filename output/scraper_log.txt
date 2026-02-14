@@ -1,0 +1,31 @@
+
+============================================================
+Starting Nike Philippines Scraper
+URL: https://www.nike.com/ph/w/seasonal-sale-lt4x
+Time: 2026-02-14 12:36:51
+Target: ALL products (3000+)
+============================================================
+
+Step 1: Opening Nike Philippines website...
+
+Step 2: Loading ALL products (handling pagination)...
+Scrolling to load ALL products (this may take several minutes for 3000+ products)...
+  Expected total products: 2185
+  Products loaded: 96 (iteration 0)
+  Products loaded: 144 (iteration 1)
+  Products loaded: 192 (iteration 2)
+  Products loaded: 216 (iteration 3)
+  Products loaded: 216 (iteration 10)
+  No more products to load after 18 scroll iterations
+Finished loading - Total products visible: 216
+Found 216 product cards using selector: .product-card
+
+Total product cards on listing page: 216
+
+Step 3: Extracting product information from listing...
+  [100/216] Processed...
+  [200/216] Processed...
+
+Extracted 144 unique products from listing
+
+Step 4: Scraping detailed product information (this may take a while)...
