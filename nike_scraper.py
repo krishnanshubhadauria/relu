@@ -303,11 +303,11 @@ class NikeScraper:
             # Open new page for product detail
             detail_page = await self.context.new_page()
             await detail_page.goto(product_url, timeout=60000, wait_until='domcontentloaded')
-            await asyncio.sleep(2)
+            await asyncio.sleep(3)
             
             # Wait for product content
             try:
-                await detail_page.wait_for_selector('.product-info, #pdp_product_title, [data-testid="product-title"]', timeout=15000)
+                await detail_page.wait_for_selector('.product-info, #pdp_product_title, [data-testid="product-title"], h1', timeout=15000)
             except PlaywrightTimeout:
                 pass
             
@@ -316,7 +316,9 @@ class NikeScraper:
                 '.product-tag',
                 '[data-testid="product-tag"]',
                 '.headline-5.pb3-sm',
-                '.ncss-base.pb3-sm'
+                '.ncss-base.pb3-sm',
+                'p.css-1y6fyyc',  # Nike's product label class
+                '[data-testid="product-sustainability"]'
             ]
             for sel in tagging_detail_selectors:
                 tag_el = await detail_page.query_selector(sel)
@@ -326,31 +328,39 @@ class NikeScraper:
                         detail['Product_Tagging_Detail'] = tag_text
                     break
             
-            # Sizes Available
-            size_selectors = [
-                '[data-testid="size-selector"] input:not([disabled])',
-                '.size-selector__items button:not([disabled])',
-                'fieldset[data-testid="pdp-size-picker"] input:not([disabled])'
-            ]
+            # Sizes Available - try multiple approaches
             sizes = []
-            for sel in size_selectors:
-                size_elements = await detail_page.query_selector_all(sel)
-                if size_elements:
-                    for size_el in size_elements:
-                        label = await detail_page.evaluate('''(el) => {
-                            const label = document.querySelector(`label[for="${el.id}"]`);
-                            return label ? label.innerText : el.value;
-                        }''', size_el)
-                        if label:
-                            sizes.append(label.strip())
-                    break
-                    
-            # Try alternative size extraction
+            
+            # Method 1: Get from size selector grid
+            size_grid = await detail_page.query_selector_all('[data-testid="size-selector-grid"] input, .size-guide-picker input')
+            if size_grid:
+                for input_el in size_grid:
+                    is_disabled = await input_el.get_attribute('disabled')
+                    if not is_disabled:
+                        # Get the label text
+                        input_id = await input_el.get_attribute('id')
+                        if input_id:
+                            label = await detail_page.query_selector(f'label[for="{input_id}"]')
+                            if label:
+                                size_text = await label.inner_text()
+                                if size_text:
+                                    sizes.append(size_text.strip())
+            
+            # Method 2: Try button-based size selectors
             if not sizes:
-                size_buttons = await detail_page.query_selector_all('[data-testid="size-selector-button"], .css-1g64ia8')
+                size_buttons = await detail_page.query_selector_all('[data-testid="available-size"], button[aria-label*="Size"]')
                 for btn in size_buttons:
                     text = await btn.inner_text()
                     if text:
+                        sizes.append(text.strip())
+                        
+            # Method 3: Generic approach - look for size-related labels
+            if not sizes:
+                all_labels = await detail_page.query_selector_all('label')
+                for label in all_labels:
+                    text = await label.inner_text()
+                    # Filter for size-like labels (US X, EU X, etc.)
+                    if text and re.match(r'^(US|EU|UK)\s*[\d\.]+', text.strip()):
                         sizes.append(text.strip())
                         
             detail['Sizes_Available'] = ', '.join(sizes) if sizes else ''
@@ -360,7 +370,9 @@ class NikeScraper:
                 '.promo-message',
                 '[data-testid="promo-message"]',
                 '.product-promo',
-                '.member-exclusive'
+                '.member-exclusive',
+                '[data-testid="member-benefits"]',
+                '.css-1rpb54a'  # Nike promo class
             ]
             vouchers = []
             for sel in voucher_selectors:
@@ -371,59 +383,51 @@ class NikeScraper:
                         vouchers.append(v_text.strip())
             detail['Vouchers'] = '; '.join(vouchers) if vouchers else ''
             
-            # Color Shown and Style Code (usually in product details section)
-            # Look for "Color Shown" and "Style" in the description
-            try:
-                details_section = await detail_page.query_selector('.description-preview, [data-testid="product-description"]')
-                if details_section:
-                    desc_text = await details_section.inner_text()
-                    
-                    # Color Shown
-                    color_match = re.search(r'Colou?r Shown:?\s*([^\n]+)', desc_text, re.IGNORECASE)
-                    if color_match:
-                        detail['Color_Shown'] = color_match.group(1).strip()
-                        
-                    # Style Code
-                    style_match = re.search(r'Style:?\s*([A-Z0-9-]+)', desc_text, re.IGNORECASE)
-                    if style_match:
-                        detail['Style_Code'] = style_match.group(1).strip()
-            except Exception:
-                pass
-                
-            # Alternative: Look in separate elements
-            if not detail['Color_Shown']:
-                color_el = await detail_page.query_selector('[data-testid="product-color"], .color-description')
-                if color_el:
-                    detail['Color_Shown'] = (await color_el.inner_text()).strip()
-                    
-            if not detail['Style_Code']:
-                style_el = await detail_page.query_selector('[data-testid="product-style"], .product-code')
-                if style_el:
-                    detail['Style_Code'] = (await style_el.inner_text()).strip()
+            # Get full page text for parsing Color Shown and Style Code
+            page_text = await detail_page.evaluate('() => document.body.innerText')
+            
+            # Color Shown - look for pattern
+            color_match = re.search(r'Colou?r\s*Shown[:\s]*([^\n]+)', page_text, re.IGNORECASE)
+            if color_match:
+                detail['Color_Shown'] = color_match.group(1).strip()
+            
+            # Style Code - look for pattern (typically alphanumeric like "FD2722-501")
+            style_match = re.search(r'Style[:\s]*([A-Z]{2,3}[\d]{3,4}[-\s]?[\d]{3})', page_text, re.IGNORECASE)
+            if style_match:
+                detail['Style_Code'] = style_match.group(1).strip()
+            else:
+                # Alternative: Extract from URL
+                url_style_match = re.search(r'/([A-Z]{2,3}\d{3,4}-\d{3})$', product_url, re.IGNORECASE)
+                if url_style_match:
+                    detail['Style_Code'] = url_style_match.group(1).upper()
             
             # Rating and Review Count
-            rating_selectors = [
-                '[data-testid="reviews-summary"]',
-                '.reviews-summary',
-                '[data-comp="Reviews"]',
-                '.star-rating'
-            ]
-            for sel in rating_selectors:
-                rating_el = await detail_page.query_selector(sel)
-                if rating_el:
-                    rating_text = await rating_el.inner_text()
-                    # Extract rating score (e.g., "4.5")
-                    rating_match = re.search(r'(\d+\.?\d*)\s*(?:out of|/|stars?)?', rating_text)
-                    if rating_match:
-                        detail['Rating_Score'] = rating_match.group(1)
-                    # Extract review count
-                    review_match = re.search(r'\((\d+)\)|(\d+)\s*(?:reviews?|ratings?)', rating_text, re.IGNORECASE)
-                    if review_match:
-                        detail['Review_Count'] = review_match.group(1) or review_match.group(2)
-                    break
+            # Look for star rating elements
+            rating_container = await detail_page.query_selector('[data-testid="review-summary"], .reviews-summary, [aria-label*="star"], .star-rating')
+            if rating_container:
+                rating_text = await rating_container.inner_text()
+                # Extract rating score (e.g., "4.5")
+                rating_match = re.search(r'(\d+\.?\d*)\s*(?:out of|/|stars?)?', rating_text)
+                if rating_match:
+                    detail['Rating_Score'] = rating_match.group(1)
+                # Extract review count
+                review_match = re.search(r'\((\d+)\)|(\d+)\s*(?:reviews?|ratings?)', rating_text, re.IGNORECASE)
+                if review_match:
+                    detail['Review_Count'] = review_match.group(1) or review_match.group(2)
+            
+            # Alternative rating extraction from page text
+            if not detail['Rating_Score']:
+                rating_match = re.search(r'(\d+\.?\d*)\s*(?:Stars?|out of 5)', page_text, re.IGNORECASE)
+                if rating_match:
+                    detail['Rating_Score'] = rating_match.group(1)
+                    
+            if not detail['Review_Count']:
+                review_match = re.search(r'(\d+)\s*(?:Reviews?|Ratings?)', page_text, re.IGNORECASE)
+                if review_match:
+                    detail['Review_Count'] = review_match.group(1)
                     
             # Get Original and Discount prices from detail page (more accurate)
-            price_container = await detail_page.query_selector('[data-testid="product-price"], .product-price')
+            price_container = await detail_page.query_selector('[data-testid="product-price"], .product-price, .css-1emn094')
             if price_container:
                 price_text = await price_container.inner_text()
                 prices = re.findall(r'₱[\d,]+(?:\.\d+)?', price_text)
