@@ -542,6 +542,21 @@ class NikeScraper:
                     await asyncio.sleep(1)
             except Exception:
                 pass
+                
+            # Handle location popup (dismiss to stay on Philippines site)
+            try:
+                # Look for Philippines button or close button
+                ph_btn = await self.page.query_selector('button:has-text("Philippines"), [aria-label="Close"]')
+                if ph_btn:
+                    await ph_btn.click()
+                    await asyncio.sleep(1)
+                # Try clicking the X/close button
+                close_btn = await self.page.query_selector('[data-testid="dialog-close"], .modal-close, button[aria-label="Close"]')
+                if close_btn:
+                    await close_btn.click()
+                    await asyncio.sleep(0.5)
+            except Exception:
+                pass
             
             # Step 2: Load ALL products by scrolling
             print("\nStep 2: Loading ALL products (handling pagination)...")
