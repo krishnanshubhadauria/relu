@@ -16,11 +16,16 @@ import os
 
 # Configuration
 BASE_URL = "https://www.nike.com/ph/w"
+# Alternative URLs with more products:
+# - https://www.nike.com/ph/w/sale-3yaep
+# - https://www.nike.com/ph/w/shoes-y7ok
+# - https://www.nike.com/ph/w/mens-shoes-nik1zy7ok
 OUTPUT_DIR = "/app/output"
 MAIN_CSV = os.path.join(OUTPUT_DIR, "nike_products.csv")
 TOP_20_CSV = os.path.join(OUTPUT_DIR, "top_20_rating_review.csv")
 DELAY_MIN = 1.5  # Minimum delay between requests (seconds)
 DELAY_MAX = 3.0  # Maximum delay between requests (seconds)
+MAX_PRODUCTS = None  # Set to a number to limit products scraped (None = all)
 
 # CSV Headers
 CSV_HEADERS = [
