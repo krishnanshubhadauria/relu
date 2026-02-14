@@ -1,6 +1,7 @@
 """
 Nike Philippines Product Scraper
-Scrapes product details from https://www.nike.com/ph/w using Playwright
+Scrapes ALL product details from https://www.nike.com/ph/w using Playwright
+Handles pagination to load 3000+ products
 Stores valid products in CSV and performs analytical operations
 """
 
@@ -16,29 +17,25 @@ import os
 
 # Configuration
 BASE_URL = "https://www.nike.com/ph/w"
-# Alternative URLs with more products:
-# - https://www.nike.com/ph/w/sale-3yaep
-# - https://www.nike.com/ph/w/shoes-y7ok
-# - https://www.nike.com/ph/w/mens-shoes-nik1zy7ok
 OUTPUT_DIR = "/app/output"
 MAIN_CSV = os.path.join(OUTPUT_DIR, "nike_products.csv")
 TOP_20_CSV = os.path.join(OUTPUT_DIR, "top_20_rating_review.csv")
-DELAY_MIN = 1.5  # Minimum delay between requests (seconds)
-DELAY_MAX = 3.0  # Maximum delay between requests (seconds)
-MAX_PRODUCTS = None  # Set to a number to limit products scraped (None = all)
+DELAY_MIN = 0.5  # Minimum delay between requests (seconds)
+DELAY_MAX = 1.5  # Maximum delay between requests (seconds)
+MAX_SCROLL_ITERATIONS = 500  # Safety limit for scrolling
 
-# CSV Headers
+# CSV Headers - Updated order to match requirement
 CSV_HEADERS = [
-    "Product_URL",
-    "Product_Image_URL",
+    "Product_Url",
+    "Product_Image_Url",
     "Product_Tagging",
     "Product_Name",
     "Product_Description",
+    "Available_Colors",
     "Original_Price",
     "Discount_Price",
-    "Sizes_Available",
+    "Size_Available",
     "Vouchers",
-    "Available_Colors",
     "Color_Shown",
     "Style_Code",
     "Rating_Score",
@@ -57,13 +54,24 @@ def clean_price(price_str):
     if not price_str:
         return None
     # Remove currency symbols and commas, extract numbers
-    numbers = re.findall(r'[\d,]+(?:\.\d+)?', price_str.replace(',', ''))
+    numbers = re.findall(r'[\d,]+(?:\.\d+)?', str(price_str).replace(',', ''))
     if numbers:
         try:
             return float(numbers[0].replace(',', ''))
         except ValueError:
             return None
     return None
+
+
+def extract_numeric_price(price_str):
+    """Extract just the numeric value from price string"""
+    if not price_str:
+        return ""
+    # Find all numbers in the price string
+    numbers = re.findall(r'[\d,]+', str(price_str))
+    if numbers:
+        return numbers[0].replace(',', '')
+    return ""
 
 
 def extract_review_count(review_str):
@@ -81,13 +89,37 @@ def extract_rating(rating_str):
     if not rating_str:
         return 0.0
     try:
-        # Try to find a decimal number
         numbers = re.findall(r'\d+\.?\d*', str(rating_str))
         if numbers:
             return float(numbers[0])
     except ValueError:
         pass
     return 0.0
+
+
+def normalize_tagging(tag):
+    """Normalize product tagging to uppercase format"""
+    if not tag:
+        return ""
+    tag = tag.strip()
+    # Map common tags to standardized format
+    tag_mapping = {
+        'bestseller': 'BEST_SELLER',
+        'best seller': 'BEST_SELLER',
+        'recycled materials': 'SUSTAINABLE_MATERIALS',
+        'sustainable materials': 'SUSTAINABLE_MATERIALS',
+        'member exclusive': 'MEMBER_EXCLUSIVE',
+        'promo exclusion': 'PROMOS_EXCLUSION',
+        'promos exclusion': 'PROMOS_EXCLUSION',
+        'out of stock': 'OUT_OF_STOCK',
+        'sold out': 'OUT_OF_STOCK',
+        'just in': 'JUST_IN',
+        'new': 'NEW',
+        'highly rated': 'HIGHLY_RATED',
+        'limited': 'LIMITED',
+    }
+    lower_tag = tag.lower()
+    return tag_mapping.get(lower_tag, tag.upper().replace(' ', '_'))
 
 
 class NikeScraper:
@@ -102,7 +134,7 @@ class NikeScraper:
         self.playwright = await async_playwright().start()
         self.browser = await self.playwright.chromium.launch(
             headless=True,
-            args=['--no-sandbox', '--disable-setuid-sandbox']
+            args=['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
         )
         self.context = await self.browser.new_context(
             viewport={'width': 1920, 'height': 1080},
@@ -116,32 +148,32 @@ class NikeScraper:
         await self.playwright.stop()
         
     async def scroll_to_load_all(self):
-        """Scroll down the page to load all products (lazy loading/pagination)"""
-        print("Scrolling to load all products...")
+        """Scroll down the page to load ALL products (infinite scroll/pagination)"""
+        print("Scrolling to load ALL products (this may take several minutes for 3000+ products)...")
         
         previous_product_count = 0
-        scroll_attempts = 0
-        max_scroll_attempts = 100  # Safety limit for very large catalogs
+        scroll_iterations = 0
         no_change_count = 0
         
-        while scroll_attempts < max_scroll_attempts:
-            # Scroll to bottom gradually
+        while scroll_iterations < MAX_SCROLL_ITERATIONS:
+            # Scroll to bottom
             await self.page.evaluate("""
                 window.scrollTo({
                     top: document.body.scrollHeight,
                     behavior: 'smooth'
                 });
             """)
-            await asyncio.sleep(2.5)
+            await asyncio.sleep(1.5)
             
-            # Check for "Load More" or pagination buttons
+            # Try clicking "Load More" button if present
             load_more_selectors = [
                 'button[data-testid="load-more-btn"]',
                 'button:has-text("Load More")',
                 '.load-more-button',
                 '[data-component="load-more"]',
                 'a[aria-label="Next"]',
-                '.pagination-next'
+                '.pagination-next',
+                'button.css-y4yq0g'
             ]
             
             for selector in load_more_selectors:
@@ -152,7 +184,8 @@ class NikeScraper:
                         if is_visible:
                             await load_more.click()
                             print(f"  Clicked load more button")
-                            await asyncio.sleep(3)
+                            await asyncio.sleep(2)
+                            no_change_count = 0
                             break
                 except Exception:
                     pass
@@ -161,24 +194,31 @@ class NikeScraper:
             current_products = await self.page.query_selector_all('.product-card, [data-testid="product-card"]')
             current_count = len(current_products)
             
-            print(f"  Products loaded: {current_count}")
+            # Print progress every 100 products
+            if current_count % 100 == 0 or current_count != previous_product_count:
+                print(f"  Products loaded: {current_count}")
             
             if current_count == previous_product_count:
                 no_change_count += 1
-                if no_change_count >= 5:  # No new products after 5 attempts
+                if no_change_count >= 10:  # No new products after 10 attempts
+                    print(f"  No more products to load after {scroll_iterations} scroll iterations")
                     break
             else:
                 no_change_count = 0
                 
             previous_product_count = current_count
-            scroll_attempts += 1
+            scroll_iterations += 1
             
         print(f"Finished loading - Total products visible: {previous_product_count}")
+        return previous_product_count
         
     async def get_product_cards(self):
         """Get all product card elements from the page"""
         # Wait for product grid to load
-        await self.page.wait_for_selector('.product-card, [data-testid="product-card"], .product-grid__items', timeout=30000)
+        try:
+            await self.page.wait_for_selector('.product-card, [data-testid="product-card"], .product-grid__items', timeout=30000)
+        except PlaywrightTimeout:
+            print("Warning: Timeout waiting for product cards")
         
         # Common selectors for Nike product cards
         selectors = [
@@ -186,7 +226,6 @@ class NikeScraper:
             '[data-testid="product-card"]',
             '.product-grid__card',
             'div[data-qa="product-card"]',
-            '.product-card__body'
         ]
         
         for selector in selectors:
@@ -209,7 +248,7 @@ class NikeScraper:
                 if href:
                     if not href.startswith('http'):
                         href = f"https://www.nike.com{href}"
-                    product['Product_URL'] = href
+                    product['Product_Url'] = href
             
             # Product Image URL
             img = await card.query_selector('img')
@@ -217,9 +256,9 @@ class NikeScraper:
                 src = await img.get_attribute('src')
                 if not src:
                     src = await img.get_attribute('data-src')
-                product['Product_Image_URL'] = src or ''
+                product['Product_Image_Url'] = src or ''
             
-            # Product Tagging (e.g., "Sustainable Materials", "Just In", "Best Seller")
+            # Product Tagging (e.g., "Sustainable Materials", "Best Seller")
             tagging_selectors = [
                 '.product-card__messaging',
                 '[data-testid="product-card__messaging"]',
@@ -230,7 +269,8 @@ class NikeScraper:
             for sel in tagging_selectors:
                 tag_el = await card.query_selector(sel)
                 if tag_el:
-                    product['Product_Tagging'] = (await tag_el.inner_text()).strip()
+                    raw_tag = (await tag_el.inner_text()).strip()
+                    product['Product_Tagging'] = normalize_tagging(raw_tag)
                     break
             
             # Product Name
@@ -246,7 +286,7 @@ class NikeScraper:
                     product['Product_Name'] = (await name_el.inner_text()).strip()
                     break
                     
-            # Product Description/Subtitle
+            # Product Description/Subtitle (from listing)
             desc_selectors = [
                 '.product-card__subtitle',
                 '[data-testid="product-card__subtitle"]',
@@ -271,10 +311,15 @@ class NikeScraper:
                     # Parse original and discount prices
                     prices = re.findall(r'₱[\d,]+(?:\.\d+)?', price_text)
                     if len(prices) >= 2:
-                        product['Discount_Price'] = prices[0]
-                        product['Original_Price'] = prices[1]
+                        product['Discount_Price'] = extract_numeric_price(prices[0])
+                        product['Original_Price'] = extract_numeric_price(prices[1])
                     elif len(prices) == 1:
-                        product['Original_Price'] = prices[0]
+                        product['Original_Price'] = extract_numeric_price(prices[0])
+                    
+                    # Extract voucher/discount percentage
+                    voucher_match = re.search(r'(\d+%\s*off)', price_text, re.IGNORECASE)
+                    if voucher_match:
+                        product['Vouchers'] = voucher_match.group(1)
                     break
                     
             # Color count
@@ -285,7 +330,11 @@ class NikeScraper:
             for sel in color_selectors:
                 color_el = await card.query_selector(sel)
                 if color_el:
-                    product['Available_Colors'] = (await color_el.inner_text()).strip()
+                    color_text = (await color_el.inner_text()).strip()
+                    # Extract number from "4 Colours"
+                    color_match = re.search(r'(\d+)', color_text)
+                    if color_match:
+                        product['Available_Colors'] = color_match.group(1)
                     break
                     
         except Exception as e:
@@ -296,153 +345,148 @@ class NikeScraper:
     async def scrape_product_detail(self, product_url):
         """Scrape detailed product information from individual product page"""
         detail = {
-            'Sizes_Available': '',
+            'Size_Available': '',
             'Vouchers': '',
             'Color_Shown': '',
             'Style_Code': '',
             'Rating_Score': '',
-            'Review_Count': ''
+            'Review_Count': '',
+            'Product_Description': '',
+            'Available_Colors': ''
         }
         
+        detail_page = None
         try:
             # Open new page for product detail
             detail_page = await self.context.new_page()
             await detail_page.goto(product_url, timeout=60000, wait_until='domcontentloaded')
-            await asyncio.sleep(3)
+            await asyncio.sleep(2)
             
             # Wait for product content
             try:
-                await detail_page.wait_for_selector('.product-info, #pdp_product_title, [data-testid="product-title"], h1', timeout=15000)
+                await detail_page.wait_for_selector('h1, [data-testid="product-title"], #pdp_product_title', timeout=15000)
             except PlaywrightTimeout:
                 pass
             
-            # Get Product Tagging from detail page (more reliable)
+            # Get Product Tagging from detail page
             tagging_detail_selectors = [
                 '.product-tag',
                 '[data-testid="product-tag"]',
                 '.headline-5.pb3-sm',
                 '.ncss-base.pb3-sm',
-                'p.css-1y6fyyc',  # Nike's product label class
-                '[data-testid="product-sustainability"]'
+                'p.css-1y6fyyc'
             ]
             for sel in tagging_detail_selectors:
                 tag_el = await detail_page.query_selector(sel)
                 if tag_el:
                     tag_text = (await tag_el.inner_text()).strip()
                     if tag_text:
-                        detail['Product_Tagging_Detail'] = tag_text
+                        detail['Product_Tagging_Detail'] = normalize_tagging(tag_text)
                     break
             
-            # Sizes Available - try multiple approaches
-            sizes = []
+            # Get full page text for parsing various fields
+            page_text = await detail_page.evaluate('() => document.body.innerText')
             
+            # Full Product Description
+            desc_selectors = [
+                '[data-testid="product-description"]',
+                '.description-preview',
+                '.product-description',
+                '.css-1pbvugb'
+            ]
+            for sel in desc_selectors:
+                desc_el = await detail_page.query_selector(sel)
+                if desc_el:
+                    desc_text = (await desc_el.inner_text()).strip()
+                    if desc_text and len(desc_text) > 20:
+                        detail['Product_Description'] = desc_text
+                        break
+            
+            # Sizes Available
+            sizes = []
             # Method 1: Get from size selector grid
-            size_grid = await detail_page.query_selector_all('[data-testid="size-selector-grid"] input, .size-guide-picker input')
-            if size_grid:
-                for input_el in size_grid:
-                    is_disabled = await input_el.get_attribute('disabled')
-                    if not is_disabled:
-                        # Get the label text
-                        input_id = await input_el.get_attribute('id')
-                        if input_id:
-                            label = await detail_page.query_selector(f'label[for="{input_id}"]')
-                            if label:
-                                size_text = await label.inner_text()
-                                if size_text:
-                                    sizes.append(size_text.strip())
+            size_elements = await detail_page.query_selector_all('input[name="skuAndSize"]:not([disabled]), [data-testid="size-selector"] input:not([disabled])')
+            if size_elements:
+                for input_el in size_elements:
+                    input_id = await input_el.get_attribute('id')
+                    if input_id:
+                        label = await detail_page.query_selector(f'label[for="{input_id}"]')
+                        if label:
+                            size_text = await label.inner_text()
+                            if size_text:
+                                sizes.append(size_text.strip())
             
             # Method 2: Try button-based size selectors
             if not sizes:
-                size_buttons = await detail_page.query_selector_all('[data-testid="available-size"], button[aria-label*="Size"]')
+                size_buttons = await detail_page.query_selector_all('[data-testid="available-size"], button[aria-label*="Size"]:not([disabled])')
                 for btn in size_buttons:
                     text = await btn.inner_text()
-                    if text:
+                    if text and not 'out of stock' in text.lower():
                         sizes.append(text.strip())
                         
-            # Method 3: Generic approach - look for size-related labels
-            if not sizes:
-                all_labels = await detail_page.query_selector_all('label')
-                for label in all_labels:
-                    text = await label.inner_text()
-                    # Filter for size-like labels (US X, EU X, etc.)
-                    if text and re.match(r'^(US|EU|UK)\s*[\d\.]+', text.strip()):
-                        sizes.append(text.strip())
-                        
-            detail['Sizes_Available'] = ', '.join(sizes) if sizes else ''
+            detail['Size_Available'] = ','.join(sizes) if sizes else ''
+            
+            # Available Colors count
+            color_swatches = await detail_page.query_selector_all('[data-testid="colorway-selector"] img, .colorway-selector img, [aria-label*="color"] img')
+            if color_swatches:
+                detail['Available_Colors'] = str(len(color_swatches))
             
             # Vouchers/Promotions
-            voucher_selectors = [
-                '.promo-message',
-                '[data-testid="promo-message"]',
-                '.product-promo',
-                '.member-exclusive',
-                '[data-testid="member-benefits"]',
-                '.css-1rpb54a'  # Nike promo class
-            ]
-            vouchers = []
-            for sel in voucher_selectors:
-                voucher_els = await detail_page.query_selector_all(sel)
-                for v_el in voucher_els:
-                    v_text = await v_el.inner_text()
-                    if v_text:
-                        vouchers.append(v_text.strip())
-            detail['Vouchers'] = '; '.join(vouchers) if vouchers else ''
+            voucher_match = re.search(r'(\d+%\s*off)', page_text, re.IGNORECASE)
+            if voucher_match:
+                detail['Vouchers'] = voucher_match.group(1)
             
-            # Get full page text for parsing Color Shown and Style Code
-            page_text = await detail_page.evaluate('() => document.body.innerText')
-            
-            # Color Shown - look for pattern
+            # Color Shown
             color_match = re.search(r'Colou?r\s*Shown[:\s]*([^\n]+)', page_text, re.IGNORECASE)
             if color_match:
                 detail['Color_Shown'] = color_match.group(1).strip()
             
-            # Style Code - look for pattern (typically alphanumeric like "FD2722-501")
-            style_match = re.search(r'Style[:\s]*([A-Z]{2,3}[\d]{3,4}[-\s]?[\d]{3})', page_text, re.IGNORECASE)
+            # Style Code
+            style_match = re.search(r'Style[:\s]*([A-Z]{2,3}[\d]{3,5}[-\s]?[\d]{3})', page_text, re.IGNORECASE)
             if style_match:
-                detail['Style_Code'] = style_match.group(1).strip()
+                detail['Style_Code'] = style_match.group(1).strip().replace(' ', '')
             else:
-                # Alternative: Extract from URL
-                url_style_match = re.search(r'/([A-Z]{2,3}\d{3,4}-\d{3})$', product_url, re.IGNORECASE)
+                # Extract from URL
+                url_style_match = re.search(r'/([A-Z]{2,3}\d{3,5}-\d{3})$', product_url, re.IGNORECASE)
                 if url_style_match:
                     detail['Style_Code'] = url_style_match.group(1).upper()
             
-            # Rating and Review Count
-            # Look for star rating elements
-            rating_container = await detail_page.query_selector('[data-testid="review-summary"], .reviews-summary, [aria-label*="star"], .star-rating')
-            if rating_container:
-                rating_text = await rating_container.inner_text()
-                # Extract rating score (e.g., "4.5")
-                rating_match = re.search(r'(\d+\.?\d*)\s*(?:out of|/|stars?)?', rating_text)
-                if rating_match:
-                    detail['Rating_Score'] = rating_match.group(1)
-                # Extract review count
-                review_match = re.search(r'\((\d+)\)|(\d+)\s*(?:reviews?|ratings?)', rating_text, re.IGNORECASE)
-                if review_match:
-                    detail['Review_Count'] = review_match.group(1) or review_match.group(2)
+            # Rating Score and Review Count - look for reviews section
+            # Try to find "Reviews (XX)" pattern and "X.X stars"
+            review_match = re.search(r'Reviews?\s*\((\d+)\)', page_text, re.IGNORECASE)
+            if review_match:
+                detail['Review_Count'] = review_match.group(1)
+            else:
+                review_match2 = re.search(r'(\d+)\s*Reviews?', page_text, re.IGNORECASE)
+                if review_match2:
+                    detail['Review_Count'] = review_match2.group(1)
             
-            # Alternative rating extraction from page text
-            if not detail['Rating_Score']:
-                rating_match = re.search(r'(\d+\.?\d*)\s*(?:Stars?|out of 5)', page_text, re.IGNORECASE)
-                if rating_match:
-                    detail['Rating_Score'] = rating_match.group(1)
-                    
-            if not detail['Review_Count']:
-                review_match = re.search(r'(\d+)\s*(?:Reviews?|Ratings?)', page_text, re.IGNORECASE)
-                if review_match:
-                    detail['Review_Count'] = review_match.group(1)
-                    
-            # Get Original and Discount prices from detail page (more accurate)
+            rating_match = re.search(r'(\d+\.?\d*)\s*(?:Stars?|out of 5|star)', page_text, re.IGNORECASE)
+            if rating_match:
+                detail['Rating_Score'] = rating_match.group(1)
+            
+            # Get prices from detail page
             price_container = await detail_page.query_selector('[data-testid="product-price"], .product-price, .css-1emn094')
             if price_container:
                 price_text = await price_container.inner_text()
                 prices = re.findall(r'₱[\d,]+(?:\.\d+)?', price_text)
                 if prices:
-                    detail['prices_from_detail'] = prices
+                    detail['prices_from_detail'] = [extract_numeric_price(p) for p in prices]
                     
-            await detail_page.close()
-            
+                # Extract voucher from price area
+                if not detail['Vouchers']:
+                    voucher_match = re.search(r'(\d+%\s*off)', price_text, re.IGNORECASE)
+                    if voucher_match:
+                        detail['Vouchers'] = voucher_match.group(1)
+                    
         except Exception as e:
             print(f"Error scraping product detail ({product_url}): {e}")
+        finally:
+            if detail_page:
+                try:
+                    await detail_page.close()
+                except:
+                    pass
             
         return detail
     
@@ -452,6 +496,7 @@ class NikeScraper:
         print(f"Starting Nike Philippines Scraper")
         print(f"URL: {BASE_URL}")
         print(f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print(f"Target: ALL products (3000+)")
         print(f"{'='*60}\n")
         
         await self.setup_browser()
@@ -471,50 +516,69 @@ class NikeScraper:
             except Exception:
                 pass
             
-            # Step 2: Load all products by scrolling
-            print("\nStep 2: Loading all products...")
-            await self.scroll_to_load_all()
+            # Step 2: Load ALL products by scrolling
+            print("\nStep 2: Loading ALL products (handling pagination)...")
+            total_products = await self.scroll_to_load_all()
             
             # Get all product cards
             product_cards = await self.get_product_cards()
-            print(f"\nFound {len(product_cards)} total product cards on listing page")
+            print(f"\nTotal product cards on listing page: {len(product_cards)}")
             
             # Extract basic info from each card
-            print("\nExtracting product information...")
+            print("\nStep 3: Extracting product information from listing...")
             all_products_basic = []
             
             for i, card in enumerate(product_cards):
                 try:
                     product_info = await self.extract_product_list_info(card)
-                    if product_info.get('Product_URL') and product_info['Product_URL'] not in self.seen_urls:
-                        self.seen_urls.add(product_info['Product_URL'])
+                    if product_info.get('Product_Url') and product_info['Product_Url'] not in self.seen_urls:
+                        self.seen_urls.add(product_info['Product_Url'])
                         all_products_basic.append(product_info)
-                        print(f"  [{i+1}/{len(product_cards)}] Extracted: {product_info.get('Product_Name', 'Unknown')[:50]}...")
+                        if (i + 1) % 100 == 0:
+                            print(f"  [{i+1}/{len(product_cards)}] Processed...")
                 except Exception as e:
                     print(f"  [{i+1}] Error extracting card: {e}")
                     
             print(f"\nExtracted {len(all_products_basic)} unique products from listing")
             
-            # Step 3: Scrape detailed info for each product
-            print("\nScraping detailed product information...")
+            # Step 4: Scrape detailed info for each product
+            print("\nStep 4: Scraping detailed product information (this may take a while)...")
             
             for i, product in enumerate(all_products_basic):
-                if not product.get('Product_URL'):
+                if not product.get('Product_Url'):
                     continue
-                    
-                print(f"  [{i+1}/{len(all_products_basic)}] Scraping details: {product.get('Product_Name', 'Unknown')[:40]}...")
                 
-                detail_info = await self.scrape_product_detail(product['Product_URL'])
+                if (i + 1) % 50 == 0:
+                    print(f"  [{i+1}/{len(all_products_basic)}] Scraping details...")
+                
+                detail_info = await self.scrape_product_detail(product['Product_Url'])
                 
                 # Merge detail info with basic info
-                product.update({
-                    'Sizes_Available': detail_info.get('Sizes_Available', ''),
-                    'Vouchers': detail_info.get('Vouchers', ''),
-                    'Color_Shown': detail_info.get('Color_Shown', ''),
-                    'Style_Code': detail_info.get('Style_Code', ''),
-                    'Rating_Score': detail_info.get('Rating_Score', ''),
-                    'Review_Count': detail_info.get('Review_Count', '')
-                })
+                if detail_info.get('Size_Available'):
+                    product['Size_Available'] = detail_info['Size_Available']
+                else:
+                    product['Size_Available'] = product.get('Size_Available', '')
+                    
+                if detail_info.get('Vouchers') and not product.get('Vouchers'):
+                    product['Vouchers'] = detail_info['Vouchers']
+                    
+                if detail_info.get('Color_Shown'):
+                    product['Color_Shown'] = detail_info['Color_Shown']
+                    
+                if detail_info.get('Style_Code'):
+                    product['Style_Code'] = detail_info['Style_Code']
+                    
+                if detail_info.get('Rating_Score'):
+                    product['Rating_Score'] = detail_info['Rating_Score']
+                    
+                if detail_info.get('Review_Count'):
+                    product['Review_Count'] = detail_info['Review_Count']
+                    
+                if detail_info.get('Product_Description') and len(detail_info['Product_Description']) > len(product.get('Product_Description', '')):
+                    product['Product_Description'] = detail_info['Product_Description']
+                    
+                if detail_info.get('Available_Colors') and not product.get('Available_Colors'):
+                    product['Available_Colors'] = detail_info['Available_Colors']
                 
                 # Update tagging if found in detail page
                 if detail_info.get('Product_Tagging_Detail') and not product.get('Product_Tagging'):
@@ -536,6 +600,8 @@ class NikeScraper:
                 
         except Exception as e:
             print(f"Error during scraping: {e}")
+            import traceback
+            traceback.print_exc()
             
         finally:
             await self.close_browser()
@@ -548,7 +614,7 @@ class NikeScraper:
         
         for product in self.products:
             tagging = product.get('Product_Tagging', '').strip()
-            discount_price = product.get('Discount_Price', '').strip()
+            discount_price = product.get('Discount_Price', '')
             
             # Check tagging
             if not tagging:
@@ -565,13 +631,16 @@ class NikeScraper:
         return valid_products
     
     def save_to_csv(self, products, filepath):
-        """Save products to CSV file"""
+        """Save products to CSV file with exact header format"""
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         
         with open(filepath, 'w', newline='', encoding='utf-8') as f:
             writer = csv.DictWriter(f, fieldnames=CSV_HEADERS, extrasaction='ignore')
             writer.writeheader()
-            writer.writerows(products)
+            for product in products:
+                # Ensure all fields exist
+                row = {header: product.get(header, '') for header in CSV_HEADERS}
+                writer.writerow(row)
             
         print(f"Saved {len(products)} products to {filepath}")
         
@@ -589,7 +658,7 @@ class NikeScraper:
                 products_with_prices.append({
                     'Product_Name': p.get('Product_Name', 'Unknown'),
                     'Final_Price': price,
-                    'Product_URL': p.get('Product_URL', '')
+                    'Product_Url': p.get('Product_Url', '')
                 })
                 
         # Sort by price descending
@@ -598,14 +667,15 @@ class NikeScraper:
         # Print top 10
         for i, product in enumerate(sorted_products[:10], 1):
             print(f"{i}. {product['Product_Name']}")
-            print(f"   Final Price: ₱{product['Final_Price']:,.2f}")
-            print(f"   URL: {product['Product_URL']}")
+            print(f"   Final Price: ₱{product['Final_Price']:,.0f}")
+            print(f"   URL: {product['Product_Url']}")
             print()
             
     def create_top_20_rating_review(self, products):
-        """Create ranking based on rating and review count"""
+        """Create ranking based on rating and review count (Review Count > 150)"""
         print(f"\n{'='*60}")
         print("CREATING TOP 20 RANKING (Rating & Review Count)")
+        print("Eligibility: Review Count > 150")
         print(f"{'='*60}\n")
         
         # Filter products with Review Count > 150
@@ -622,6 +692,15 @@ class NikeScraper:
                 })
                 
         print(f"Products with Review Count > 150: {len(eligible_products)}")
+        
+        if not eligible_products:
+            print("No products meet the eligibility criteria (Review Count > 150)")
+            # Save empty CSV with headers
+            with open(TOP_20_CSV, 'w', newline='', encoding='utf-8') as f:
+                writer = csv.DictWriter(f, fieldnames=['Rank'] + CSV_HEADERS, extrasaction='ignore')
+                writer.writeheader()
+            print(f"Saved empty ranking file to {TOP_20_CSV}")
+            return []
         
         # Sort by Rating (desc), then by Review Count (desc)
         sorted_products = sorted(
@@ -651,9 +730,17 @@ class NikeScraper:
         with open(TOP_20_CSV, 'w', newline='', encoding='utf-8') as f:
             writer = csv.DictWriter(f, fieldnames=top_20_headers, extrasaction='ignore')
             writer.writeheader()
-            writer.writerows(ranked_products)
+            for product in ranked_products:
+                row = {'Rank': product['Rank']}
+                row.update({header: product.get(header, '') for header in CSV_HEADERS})
+                writer.writerow(row)
             
-        print(f"Saved top 20 ranked products to {TOP_20_CSV}")
+        print(f"Saved top {len(ranked_products)} ranked products to {TOP_20_CSV}")
+        
+        # Print top 5 for verification
+        print("\nTop 5 Products by Rating/Review:")
+        for p in ranked_products[:5]:
+            print(f"  Rank {p['Rank']}: {p.get('Product_Name', 'Unknown')} - Rating: {p['parsed_rating']}, Reviews: {p['parsed_review_count']}")
         
         return ranked_products
 
@@ -681,8 +768,8 @@ async def main():
     if valid_products:
         scraper.save_to_csv(valid_products, MAIN_CSV)
     else:
-        print("\nNo valid products to save.")
-        # If no products have both tagging and discount, save all with tagging for analysis
+        print("\nNo valid products to save (with both tagging and discount price).")
+        # Save all products with tagging for analysis
         products_with_tagging = [p for p in products if p.get('Product_Tagging', '').strip()]
         if products_with_tagging:
             print(f"Saving {len(products_with_tagging)} products with tagging (ignoring discount rule)...")
@@ -701,6 +788,8 @@ async def main():
     print("SCRAPING COMPLETED")
     print(f"Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"Output files saved to: {OUTPUT_DIR}")
+    print(f"  - {MAIN_CSV}")
+    print(f"  - {TOP_20_CSV}")
     print(f"{'='*60}\n")
 
 
