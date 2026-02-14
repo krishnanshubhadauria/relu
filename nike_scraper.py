@@ -156,36 +156,62 @@ class NikeScraper:
         scroll_iterations = 0
         no_change_count = 0
         
+        # First, get the total product count displayed
+        try:
+            count_el = await self.page.query_selector('[data-testid="product-count"], .product-count, .wall-header__item_count')
+            if count_el:
+                count_text = await count_el.inner_text()
+                total_match = re.search(r'(\d+)', count_text)
+                if total_match:
+                    expected_total = int(total_match.group(1))
+                    print(f"  Expected total products: {expected_total}")
+        except Exception as e:
+            print(f"  Could not get total count: {e}")
+        
         while scroll_iterations < MAX_SCROLL_ITERATIONS:
-            # Scroll to bottom
+            # Scroll to bottom using different techniques
             await self.page.evaluate("""
-                window.scrollTo({
-                    top: document.body.scrollHeight,
-                    behavior: 'smooth'
-                });
+                // Scroll to the very bottom
+                window.scrollTo(0, document.body.scrollHeight);
             """)
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(1)
             
-            # Try clicking "Load More" button if present
+            # Also scroll the product grid container if it exists
+            await self.page.evaluate("""
+                const productContainer = document.querySelector('.product-grid, [data-testid="product-grid"]');
+                if (productContainer) {
+                    productContainer.scrollTop = productContainer.scrollHeight;
+                }
+            """)
+            await asyncio.sleep(1)
+            
+            # Try clicking "Load More" button if present - various selectors
             load_more_selectors = [
+                'button[data-testid="product-wall-load-more-btn"]',
                 'button[data-testid="load-more-btn"]',
+                'button.css-y4yq0g',
                 'button:has-text("Load More")',
                 '.load-more-button',
                 '[data-component="load-more"]',
                 'a[aria-label="Next"]',
                 '.pagination-next',
-                'button.css-y4yq0g'
+                'button.css-n2cq2a'
             ]
             
+            clicked = False
             for selector in load_more_selectors:
                 try:
                     load_more = await self.page.query_selector(selector)
                     if load_more:
                         is_visible = await load_more.is_visible()
-                        if is_visible:
+                        is_enabled = await load_more.is_enabled()
+                        if is_visible and is_enabled:
+                            await load_more.scroll_into_view_if_needed()
+                            await asyncio.sleep(0.3)
                             await load_more.click()
-                            print(f"  Clicked load more button")
+                            print(f"  Clicked load more button: {selector}")
                             await asyncio.sleep(2)
+                            clicked = True
                             no_change_count = 0
                             break
                 except Exception:
@@ -195,13 +221,13 @@ class NikeScraper:
             current_products = await self.page.query_selector_all('.product-card, [data-testid="product-card"]')
             current_count = len(current_products)
             
-            # Print progress every 100 products
-            if current_count % 100 == 0 or current_count != previous_product_count:
-                print(f"  Products loaded: {current_count}")
+            # Print progress every 100 products or when changed
+            if current_count != previous_product_count or scroll_iterations % 10 == 0:
+                print(f"  Products loaded: {current_count} (iteration {scroll_iterations})")
             
             if current_count == previous_product_count:
                 no_change_count += 1
-                if no_change_count >= 10:  # No new products after 10 attempts
+                if no_change_count >= 15:  # No new products after 15 attempts
                     print(f"  No more products to load after {scroll_iterations} scroll iterations")
                     break
             else:
